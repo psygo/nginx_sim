@@ -1,10 +1,15 @@
-# lbsim: a simulator of nginx load balancing
+# nginx_sim: a simulator of nginx load balancing
 
-lbsim is a discrete-event simulator of nginx's upstream load balancers. It reproduces nginx's own arithmetic rather than an idealized version of each algorithm: integer-millisecond timing, the rounding of the `least_time` averages, the 20 ms clustering, the 5000 ms cap, the `fail_timeout` decay, and smooth weighted round robin for ties. It is checked against exact queueing-theory results.
+nginx_sim is a discrete-event simulator of nginx's upstream load balancers. It reproduces nginx's own arithmetic rather than an idealized version of each algorithm: integer-millisecond timing, the rounding of the `least_time` averages, the 20 ms clustering, the 5000 ms cap, the `fail_timeout` decay, and smooth weighted round robin for ties. It is checked against exact queueing-theory results.
 
 The point is to try a balancing idea in minutes, on many scenarios and with proper statistics, before writing C or setting up servers. When the load balancer is what is being studied, backends can be black boxes that hold each request for some time; what matters is when requests arrive, how much work each one is, and how each backend shares its capacity.
 
-Python 3.9 or later, standard library only.
+Python 3.9 or later, standard library only. Run everything from the repository root.
+
+The repository has two parts:
+
+- **the simulator**, the `nginx_sim` package and the `compare.py` and `validate.py` tools, described here;
+- **[research](research/Docs.md)**: the experiments run with it, with every result, report and figure, kept in a separate folder. Among them is the evidence for the nginx pull requests below.
 
 ## Quick start
 
@@ -22,6 +27,29 @@ The first columns are p99 latency in ms. The last ones are the change against th
 **How the comparison works.** Every balancer of a cell sees exactly the same requests: a seed fixes the arrival times and the cost of each request. The change is the geometric mean of the per-seed ratios, with a t-distribution interval over seeds. This paired design is far more sensitive than comparing averages of independent runs.
 
 Options: `--seeds`, `--n` (requests per run), `--workers` and `--no-zone` (several nginx worker processes, with or without shared state), `--baseline`, `--json FILE` (raw results), `--jobs` (processes).
+
+From Python:
+
+    from nginx_sim import Backend, LeastTimePatch, Sim, exp_workload, rate_for
+
+    backends = [Backend(0, speed=2.0), Backend(1), Backend(2, speed=0.5)]
+    workload = exp_workload(10.0)                       # mean 10 ms of work at speed 1
+    sim = Sim(backends, LeastTimePatch(bucket=5, smooth=3000), workload,
+              rate_for(0.7, backends, workload), 100_000, seed=1)
+    print(sim.run()["p99"])
+
+Named scenarios and balancers run through `nginx_sim.runner.run_job(dict(scenario=..., util=..., balancer=..., seed=..., n=...))`, which is what the experiments use.
+
+## Package layout
+
+One class per module:
+
+- `sim.py` (`Sim`, the event loop), `backend.py`, `request.py`, `peer_state.py` (the peer state one worker process sees), `admission_sim.py` (`Sim` with `max_conns` and a queue in nginx);
+- `arithmetic.py`: nginx's integer response-time average and its time base;
+- `workloads.py`: request costs (exponential, lognormal, classes) and `rate_for()`;
+- `balancers/`: one module per balancer, see below;
+- `scenarios.py` and `catalog.py`: the named scenarios and balancers, and the functions experiments use to add their own;
+- `runner.py`: one simulation job, with per-class latencies; `stats.py`: the paired statistics; `charts.py` and `svg.py`: the charts of the reports.
 
 ## Model
 
@@ -52,6 +80,10 @@ The `least_time` changes proposed in [nginx/nginx#2048](https://github.com/nginx
 | `p123_b5_s3` | `p1` plus `bucket=5ms smooth=3s` (#2050) |
 | `p123_b5_s10` | the same with `smooth=10s` |
 
+`pb<bucket>_s<smooth ms>` names any other parameters of the patched `least_time`, for example `pb1_s10000`.
+
+Candidates from the [explorations](research/Docs.md): `least_work_c` (least outstanding work, with route costs and server speeds learned from response times, as the C prototype of the `least_work` module computes them). The other exploration balancers are in `nginx_sim/balancers/` too (`LearnedCost`, `SITA`, `LinearDelay`, `HingeDelay`, `Augmented`, `LeastTimeDispatchGap`, `LeastTimeTypicalGap`, `PerWorker`); their studies name their variants.
+
 For comparison: `sed` (shortest expected delay from measured service times), `peak_ewma` (as in Finagle and Linkerd) and `least_work` (least outstanding work, with exact request costs). Two references see what nginx cannot, so they show how much room is left: `sed_true` knows the true capacities, and `oracle` knows every request's remaining work.
 
 ## Scenarios
@@ -74,13 +106,13 @@ For comparison: `sed` (shortest expected delay from measured service times), `pe
 - **processor sharing**, whose mean does not depend on the service distribution;
 - **least_conn** on identical servers, which must lie between M/M/N and random routing.
 
-    python3 validate.py                 # 20 seeds × 300,000 requests; writes results/validation.md
+    python3 validate.py                 # 20 seeds × 300,000 requests; writes research/results/validation.md
 
-The current results are in [results/validation.md](results/validation.md).
+The current results are in [research/results/validation.md](research/results/validation.md).
 
 ## Tests
 
-    python3 -m unittest discover -s tests
+    python3 -m unittest                 # tests/ and research/tests/
 
 The tests pin down nginx's arithmetic:
 
@@ -91,13 +123,13 @@ They also check that runs are paired and deterministic, short versions of the qu
 
 ## Adding a balancer
 
-Subclass `RoundRobin` (or any balancer in `lbsim.py`) and implement:
+Write a test first: a hand-computed case, or a closed-form result if one exists. Then add a module to `nginx_sim/balancers/`, named after the class (one class per file), with a subclass of `RoundRobin` or of any other balancer, implementing:
 
 - `select(sim, peers, req, now)`, which returns the chosen peer;
 - `on_dispatch(sim, p, req, now)`, called when the request is sent;
 - `on_done(sim, p, req, now, rt)`, called when its response is measured.
 
-Peer state such as `conns` and the averages lives in `PeerState`. Then add the balancer to `BALANCERS` in `scenarios.py`. Write a test first: a hand-computed case, or a closed-form result if one exists.
+Peer state such as `conns` and the averages lives in `PeerState`. Export the class from `nginx_sim/balancers/__init__.py`, and give it a name in `BALANCERS` in `catalog.py` if `compare.py` should offer it. An experiment's own variants are registered by the experiment, with `register_balancer()`.
 
 ## Limitations
 
@@ -107,7 +139,7 @@ Peer state such as `conns` and the averages lives in `PeerState`. Then add the b
 - **Open-loop Poisson arrivals only.** There are no closed-loop clients and no bursts beyond Poisson.
 - **One nginx instance.**
 
-Results that matter should be confirmed on real nginx. For the pull requests above, a Linux benchmark with real nginx builds and Go backends matched the simulator within a few percent; it is in [psygo/nginx_plus](https://github.com/psygo/nginx_plus/tree/least-time-evidence), together with the full simulation reports.
+Results that matter should be confirmed on real nginx. For the pull requests above, a Linux benchmark with real nginx builds and Go backends matched the simulator within a few percent; it is in [psygo/nginx_plus](https://github.com/psygo/nginx_plus/tree/least-time-evidence). The simulation reports are in [research](research/Docs.md).
 
 ## License
 

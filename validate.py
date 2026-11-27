@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the simulator against exact queueing-theory results.
 
-Each case is a configuration of lbsim.Sim for which the answer is known in
+Each case is a configuration of nginx_sim.Sim for which the answer is known in
 closed form. The simulator is run with independent seeds, and its mean and
 p99 latency are compared with the formula.
 
@@ -21,7 +21,7 @@ p99 latency are compared with the formula.
 
   python3 validate.py [--seeds 20] [--n 300000] [--jobs N] [--out DIR]
 
-Writes DIR/validation.json and DIR/validation.md (default DIR: results).
+Writes DIR/validation.json and DIR/validation.md (default DIR: research/results).
 """
 import argparse
 import json
@@ -29,8 +29,8 @@ import math
 import os
 from multiprocessing import Pool
 
-from lbsim import (Backend, LeastConn, Random, Sim, classes_workload,
-                   exp_workload, lognormal_workload, rate_for)
+from nginx_sim import (Backend, LeastConn, Random, Sim, classes_workload,
+                       exp_workload, lognormal_workload, rate_for)
 
 
 BIMODAL = [(0.9, 2.0), (0.1, 80.0)]        # as the bimodal4 scenarios
@@ -227,7 +227,7 @@ def main():
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--n", type=int, default=300000)
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
-    ap.add_argument("--out", default="results")
+    ap.add_argument("--out", default="research/results")
     o = ap.parse_args()
     jobs = [(c, s, o.n) for c in cases() for s in range(1, o.seeds + 1)]
     with Pool(o.jobs) as pool:

@@ -10,40 +10,13 @@ per-seed ratios, with a 95 % confidence interval (t distribution over seeds).
 """
 import argparse
 import json
-import math
 import os
 from multiprocessing import Pool
 
-from scenarios import BALANCERS, SCENARIOS, p99, run_job
-
-T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
-        2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
-        2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042]
-
-
-def t975(df):
-    """97.5 % quantile of Student's t with df degrees of freedom."""
-    return T975[df - 1] if df <= len(T975) else 1.96
-
-
-def paired_ratio(a, b):
-    """Geometric-mean ratio a/b over the seeds both have, with a 95 % CI: (g, lo, hi)."""
-    seeds = sorted(set(a) & set(b))
-    logs = [math.log(a[s] / b[s]) for s in seeds]
-    n = len(logs)
-    m = sum(logs) / n
-    if n < 2:
-        return math.exp(m), float("nan"), float("nan")
-    sd = math.sqrt(sum((x - m) ** 2 for x in logs) / (n - 1))
-    h = t975(n - 1) * sd / math.sqrt(n)
-    return math.exp(m), math.exp(m - h), math.exp(m + h)
-
-
-def fmt_ratio(r):
-    g, lo, hi = r
-    if math.isnan(lo):
-        return f"{(g - 1) * 100:+.0f} %"
-    return f"{(g - 1) * 100:+.0f} % [{(lo - 1) * 100:+.0f}, {(hi - 1) * 100:+.0f}]"
+from nginx_sim.catalog import BALANCERS
+from nginx_sim.runner import p99, run_job
+from nginx_sim.scenarios import SCENARIOS
+from nginx_sim.stats import fmt_ratio, paired_ratio
 
 
 def table(rows, baseline):
@@ -82,7 +55,7 @@ def main():
     if a.list:
         print("Scenarios:")
         for k, v in SCENARIOS.items():
-            print(f"  {k:14s} {v[0]}")
+            print(f"  {k:14s} {v['description']}")
         print("Balancers:")
         for k, v in BALANCERS.items():
             print(f"  {k:14s} {v[0]}")
