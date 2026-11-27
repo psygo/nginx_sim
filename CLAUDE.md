@@ -40,6 +40,6 @@ Don't hard-wrap Markdown: write each paragraph or list item on a single line and
 
 ## Conventions
 
-- Docs go in `Docs.md` (the package) and `research/Docs.md` (the studies); never create or edit `README.md` or `TODO.md`.
+- Docs go in `Docs.md` (the package) and `research/Docs.md` (the studies). `README.md` is only the front page: what the project is, a quick start and links to those two, without repeating them (the user asked for it on 2026-11-27, an exception to their usual no-README rule). Never create `TODO.md`.
 - Keep the Claude co-authorship line on commits.
 - This is a public repository: no local paths or personal details in any file.
